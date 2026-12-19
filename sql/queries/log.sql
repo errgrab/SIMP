@@ -1,6 +1,6 @@
 -- name: log_message(user_id, channel_id, message_id, chars, words, repeated_words)!
 INSERT INTO log_message (user_id, channel_id, message_id, chars, words, repeated_words)
-VALUES (:user_id, :channel_id, :message_id, :chars, :words, :repeated_words);
+VALUES (:user_id, :channel_id, :message_id, :chars, :words, :repeated_words) ON CONFLICT(message_id) DO NOTHING;
 
 -- name: message_count_since(user_id, since)^
 SELECT COUNT(*) AS count
@@ -56,6 +56,6 @@ FROM log_voice
 WHERE left_at IS NULL;
 
 -- name: total_voice_time(user_id)^
-SELECT COALESCE(SUM(duration), 0) AS total_seconds
+SELECT COALESCE(SUM(COALESCE(duration, unixepoch() - joined_at)), 0) AS total_seconds
 FROM log_voice
 WHERE user_id = :user_id;

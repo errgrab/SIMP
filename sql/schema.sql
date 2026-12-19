@@ -52,3 +52,23 @@ CREATE TABLE IF NOT EXISTS log_voice (
 	left_at 		INTEGER,
 	duration		INTEGER CHECK (duration IS NULL OR duration >= 0)
 );
+
+CREATE INDEX IF NOT EXISTS messages_by_time ON log_message(created_at,user_id);
+CREATE INDEX IF NOT EXISTS mentions_by_target ON log_mention(target_id,created_at);
+CREATE INDEX IF NOT EXISTS voice_history ON log_voice(user_id,joined_at);
+BEGIN IMMEDIATE;
+UPDATE log_voice SET left_at=joined_at,duration=0 WHERE left_at IS NULL
+ AND id NOT IN (SELECT max(id) FROM log_voice WHERE left_at IS NULL GROUP BY user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS live_voice ON log_voice(user_id) WHERE left_at IS NULL;
+CREATE TABLE IF NOT EXISTS heartbeat(uid INTEGER PRIMARY KEY, seen INTEGER);
+CREATE TABLE IF NOT EXISTS minutes(t INTEGER,uid INTEGER,channel INTEGER,state TEXT,PRIMARY KEY(t,uid));
+CREATE TABLE IF NOT EXISTS details(mid INTEGER PRIMARY KEY,media TEXT,reply INTEGER,deleted INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS reactions(mid INTEGER,uid INTEGER,emoji TEXT,PRIMARY KEY(mid,uid,emoji));
+CREATE TABLE IF NOT EXISTS teams(uid INTEGER PRIMARY KEY,name TEXT);
+CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,name TEXT,host INTEGER,expires INTEGER);
+CREATE TABLE IF NOT EXISTS attendance(event INTEGER,uid INTEGER,t INTEGER,PRIMARY KEY(event,uid));
+CREATE TABLE IF NOT EXISTS cycles(start INTEGER PRIMARY KEY,finish INTEGER,report TEXT,sent INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS ledger(start INTEGER,uid INTEGER,messages INTEGER,voice INTEGER,
+ bonus INTEGER,rent INTEGER,team TEXT,PRIMARY KEY(start,uid));
+PRAGMA user_version=1;
+COMMIT;

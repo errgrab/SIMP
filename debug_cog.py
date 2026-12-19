@@ -1,3 +1,4 @@
+from discord.ext import commands
 import discord
 
 from config import GUILD_ID
@@ -16,6 +17,8 @@ class DebugCog(discord.Cog):
         self.bot = bot
         self.db = db
 
+    @discord.default_permissions(administrator=True)
+    @commands.has_permissions(administrator=True)
     @discord.slash_command(
         guild_ids=[GUILD_ID], description="[debug] Stats gerais de um usuário"
     )
@@ -47,6 +50,8 @@ class DebugCog(discord.Cog):
         ]
         await ctx.respond("\n".join(lines), ephemeral=True)
 
+    @discord.default_permissions(administrator=True)
+    @commands.has_permissions(administrator=True)
     @discord.slash_command(
         guild_ids=[GUILD_ID],
         description="[debug] Mensagens nas últimas N horas",
@@ -66,6 +71,8 @@ class DebugCog(discord.Cog):
             ephemeral=True,
         )
 
+    @discord.default_permissions(administrator=True)
+    @commands.has_permissions(administrator=True)
     @discord.slash_command(
         guild_ids=[GUILD_ID], description="[debug] Mensagens por canal"
     )
@@ -81,6 +88,8 @@ class DebugCog(discord.Cog):
         text = "\n".join(f"<#{r.channel_id}>: {r.messages}" for r in rows[:15])
         await ctx.respond(text, ephemeral=True)
 
+    @discord.default_permissions(administrator=True)
+    @commands.has_permissions(administrator=True)
     @discord.slash_command(
         guild_ids=[GUILD_ID], description="[debug] Tempo em call"
     )
@@ -96,6 +105,8 @@ class DebugCog(discord.Cog):
             ephemeral=True,
         )
 
+    @discord.default_permissions(administrator=True)
+    @commands.has_permissions(administrator=True)
     @discord.slash_command(
         guild_ids=[GUILD_ID], description="[debug] Top usuários"
     )
