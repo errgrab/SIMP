@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from db import Database
 
+
 @dataclass(slots=True)
 class User:
     id: int
@@ -15,7 +16,13 @@ class User:
 
     @classmethod
     def _from_row(cls, row: tuple) -> "User":
-        return cls(id=row[0], nickname=row[1], balance=row[2], reputation=row[3], status=row[4])
+        return cls(
+            id=row[0],
+            nickname=row[1],
+            balance=row[2],
+            reputation=row[3],
+            status=row[4],
+        )
 
     @classmethod
     def get(cls, db: "Database", id: int) -> "User | None":
@@ -32,7 +39,9 @@ class User:
         return [cls._from_row(r) for r in rows]
 
     @classmethod
-    def top_by_reputation(cls, db: "Database", limit: int = 10) -> list["User"]:
+    def top_by_reputation(
+        cls, db: "Database", limit: int = 10
+    ) -> list["User"]:
         rows = db.top_reputation(limit=limit)
         return [cls._from_row(r) for r in rows]
 
@@ -67,18 +76,33 @@ class WordStats:
     total_words: int
     total_repeated: int
 
+
 @dataclass(slots=True)
 class ChannelActivity:
     channel_id: int
     messages: int
 
+
 class Message:
     @staticmethod
-    def log(db: "Database", user_id: int, channel_id: int, message_id: int,
-            chars: int, words: int, repeated_words: int) -> None:
-        db.log_message(user_id=user_id, channel_id=channel_id,
-                       message_id=message_id, chars=chars, words=words,
-                       repeated_words=repeated_words)
+    def log(
+        db: "Database",
+        user_id: int,
+        channel_id: int,
+        message_id: int,
+        chars: int,
+        words: int,
+        repeated_words: int,
+    ) -> None:
+        db.log_message(
+            user_id=user_id,
+            channel_id=channel_id,
+            message_id=message_id,
+            chars=chars,
+            words=words,
+            repeated_words=repeated_words,
+        )
+
     @staticmethod
     def count_since(db: "Database", user_id: int, since: int) -> int:
         return db.message_count_since(user_id=user_id, since=since)[0]
@@ -89,8 +113,13 @@ class Message:
         return WordStats(row[0] or 0, row[1] or 0, row[2] or 0)
 
     @staticmethod
-    def activity_by_channel(db: "Database", user_id: int) -> list[ChannelActivity]:
-        return [ChannelActivity(*r) for r in db.activity_by_channel(user_id=user_id)]
+    def activity_by_channel(
+        db: "Database", user_id: int
+    ) -> list[ChannelActivity]:
+        return [
+            ChannelActivity(*r)
+            for r in db.activity_by_channel(user_id=user_id)
+        ]
 
 
 @dataclass(slots=True)
@@ -98,13 +127,21 @@ class MentionCount:
     target_id: int
     times: int
 
+
 class Mention:
     @staticmethod
-    def log(db: "Database", user_id: int, channel_id: int,
-            message_id: int, target_id: int) -> None:
+    def log(
+        db: "Database",
+        user_id: int,
+        channel_id: int,
+        message_id: int,
+        target_id: int,
+    ) -> None:
         db.log_mention(
-            user_id=user_id, channel_id=channel_id,
-            message_id=message_id, target_id=target_id,
+            user_id=user_id,
+            channel_id=channel_id,
+            message_id=message_id,
+            target_id=target_id,
         )
 
     @staticmethod
@@ -128,11 +165,20 @@ class VoiceSession:
 
     @classmethod
     def _from_row(cls, row: tuple) -> "VoiceSession":
-        return cls(id=row[0], user_id=row[1], channel_id=row[2], joined_at=row[3], left_at=row[4], duration=row[5])
+        return cls(
+            id=row[0],
+            user_id=row[1],
+            channel_id=row[2],
+            joined_at=row[3],
+            left_at=row[4],
+            duration=row[5],
+        )
 
     @classmethod
     def _from_open_row(cls, row: tuple) -> "VoiceSession":
-        return cls(id=row[0], user_id=row[1], channel_id=row[2], joined_at=row[3])
+        return cls(
+            id=row[0], user_id=row[1], channel_id=row[2], joined_at=row[3]
+        )
 
     @classmethod
     def open_sessions(cls, db: "Database") -> list["VoiceSession"]:
@@ -140,15 +186,24 @@ class VoiceSession:
         return [cls._from_open_row(r) for r in rows]
 
     @classmethod
-    def start(cls, db: "Database", user_id: int, channel_id: int, joined_at: int) -> "VoiceSession":
-        row_id = db.start_voice_session(user_id=user_id, channel_id=channel_id, joined_at=joined_at)
-        return cls(id=row_id, user_id=user_id, channel_id=channel_id, joined_at=joined_at)
+    def start(
+        cls, db: "Database", user_id: int, channel_id: int, joined_at: int
+    ) -> "VoiceSession":
+        row_id = db.start_voice_session(
+            user_id=user_id, channel_id=channel_id, joined_at=joined_at
+        )
+        return cls(
+            id=row_id,
+            user_id=user_id,
+            channel_id=channel_id,
+            joined_at=joined_at,
+        )
 
     def end(self, db: "Database", left_at: int) -> None:
         db.end_voice_session(id=self.id, left_at=left_at)
         self.left_at = left_at
         self.duration = left_at - self.joined_at
 
+    @staticmethod
     def total_time(db: "Database", user_id: int) -> int:
         return db.total_voice_time(user_id=user_id)[0]
-

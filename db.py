@@ -9,6 +9,7 @@ log = logging.getLogger(__name__)
 SCHEMA = "sql/schema.sql"
 SQL_DIR = "sql/queries"
 
+
 class Database:
     def __init__(self, path: str):
         self._conn = sqlite3.connect(path)
@@ -17,7 +18,10 @@ class Database:
         self._conn.execute("PRAGMA synchronous = NORMAL")
         self._q = Queries(SQL_DIR)
 
-    def init_schema(self):
+    def close(self) -> None:
+        self._conn.close()
+
+    def init_schema(self) -> None:
         self._conn.executescript(Path(SCHEMA).read_text())
         self._conn.commit()
         log.info("Database initialized")

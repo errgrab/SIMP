@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 
+
 def _load_env(path: str = ".env") -> None:
     p = Path(path)
     if not p.exists():
@@ -11,6 +12,7 @@ def _load_env(path: str = ".env") -> None:
             continue
         key, _, value = line.partition("=")
         os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
+
 
 _load_env()
 

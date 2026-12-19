@@ -13,7 +13,9 @@ _NAME_RE = re.compile(
 _VALID_SUFFIXES = {"^", "!", "$", None}
 
 
-def load_queries(sql_dir: str) -> dict[str, tuple[str, frozenset[str], str | None]]:
+def load_queries(
+    sql_dir: str,
+) -> dict[str, tuple[str, frozenset[str], str | None]]:
     """Parse all .sql files into {name: (sql_text, param_names, suffix)}."""
     queries = {}
     for path in Path(sql_dir).glob("*.sql"):
@@ -58,7 +60,9 @@ class Queries:
                     parts.append(f"missing: {sorted(missing)}")
                 if extra:
                     parts.append(f"unexpected: {sorted(extra)}")
-                raise TypeError(f"'{name}' param mismatch — {', '.join(parts)}")
+                raise TypeError(
+                    f"'{name}' param mismatch — {', '.join(parts)}"
+                )
 
             cur = conn.execute(sql, params)
 

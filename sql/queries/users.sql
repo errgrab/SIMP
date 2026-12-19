@@ -14,7 +14,7 @@ WHERE true
 ON CONFLICT (id) DO UPDATE SET nickname = excluded.nickname;
 
 -- name: get_user(id)^
-SELECT * FROM users WHERE id = :id;
+SELECT id, nickname, balance, reputation, status FROM users WHERE id = :id;
 
 -- name: update_nickname(id, nickname)!
 UPDATE users SET nickname = :nickname WHERE id = :id;
@@ -35,7 +35,7 @@ UPDATE users SET reputation = reputation + :delta WHERE id = :id;
 UPDATE users SET status = :status WHERE id = :id;
 
 -- name: top_balance(limit)
-SELECT * FROM users ORDER BY balance DESC LIMIT :limit;
+SELECT id, nickname, balance, reputation, status FROM users ORDER BY balance DESC LIMIT :limit;
 
 -- name: top_reputation(limit)
-SELECT * FROM users ORDER BY reputation DESC LIMIT :limit;
+SELECT id, nickname, balance, reputation, status FROM users ORDER BY reputation DESC LIMIT :limit;
