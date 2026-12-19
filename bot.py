@@ -11,6 +11,7 @@ from db import Database
 from models import User, VoiceSession, Message, Mention
 from config import GUILD_ID
 from debug_cog import DebugCog
+from admin import Admin
 
 log = logging.getLogger(__name__)
 
@@ -23,6 +24,7 @@ bot = discord.Bot(intents=intents)
 db = Database("simp.db")
 conn = db.connection
 bot.add_cog(DebugCog(bot, db))
+bot.add_cog(Admin(conn))
 
 _open_voice_sessions: dict[int, VoiceSession] = {}
 
