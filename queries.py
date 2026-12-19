@@ -61,7 +61,7 @@ class Queries:
                 if extra:
                     parts.append(f"unexpected: {sorted(extra)}")
                 raise TypeError(
-                    f"'{name}' param mismatch — {', '.join(parts)}"
+                    f"'{name}' param mismatch: {', '.join(parts)}"
                 )
 
             cur = conn.execute(sql, params)
