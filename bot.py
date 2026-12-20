@@ -370,14 +370,17 @@ async def perfil(ctx: discord.ApplicationContext) -> None:
         f"Saldo {balance} • Reputação {rep}",
     ]
     if lvl:
-        lines.append("🏅 Primeiro ciclo")
+        lines.append("Conquista: Primeiro ciclo")
     for t, msg, vc, extra, fee in conn.execute(
         """
         SELECT start,messages,voice,bonus,rent FROM ledger
         WHERE uid=? ORDER BY start DESC LIMIT 5""",
         (uid,),
     ):
-        lines.append(f"<t:{t}:d> 💬 +{msg} 🎧 +{vc} 🎉 +{extra} 🏠 -{fee}")
+        lines.append(
+            f"<t:{t}:d> Mensagens +{msg} | Voz +{vc} | "
+            f"Eventos +{extra} | Aluguel -{fee}"
+        )
     await ctx.respond("\n".join(lines), ephemeral=True)
 
 
