@@ -1,9 +1,9 @@
-from discord.ext import commands
 import discord
+from discord.ext import commands
 
 from config import GUILD_ID
-from models import User, Message, Mention, VoiceSession
-from db import Database
+from fs import Store
+from models import Mention, Message, User, VoiceSession
 
 
 def fmt_duration(seconds: int) -> str:
@@ -13,7 +13,7 @@ def fmt_duration(seconds: int) -> str:
 
 
 class DebugCog(discord.Cog):
-    def __init__(self, bot: discord.Bot, db: "Database"):
+    def __init__(self, bot: discord.Bot, db: "Store"):
         self.bot = bot
         self.db = db
 
@@ -39,8 +39,7 @@ class DebugCog(discord.Cog):
 
         lines = [
             f"**{u.nickname}** (`{u.id}`)",
-            f"balance: {u.balance} | reputation: {u.reputation} "
-            f"| status: {u.status}",
+            f"balance: {u.balance} | reputation: {u.reputation} | status: {u.status}",
             f"palavras: {ws.total_words} | chars: {ws.total_chars} "
             f"| repetidas: {ws.total_repeated}",
             f"call: {fmt_duration(voice)}",
@@ -66,8 +65,7 @@ class DebugCog(discord.Cog):
         since = int(discord.utils.utcnow().timestamp()) - hours * 3600
         count = Message.count_since(self.db, target.id, since)
         await ctx.respond(
-            f"{target.display_name}: **{count}** mensagens "
-            f"nas últimas {hours}h",
+            f"{target.display_name}: **{count}** mensagens nas últimas {hours}h",
             ephemeral=True,
         )
 
@@ -90,9 +88,7 @@ class DebugCog(discord.Cog):
 
     @discord.default_permissions(administrator=True)
     @commands.has_permissions(administrator=True)
-    @discord.slash_command(
-        guild_ids=[GUILD_ID], description="[debug] Tempo em call"
-    )
+    @discord.slash_command(guild_ids=[GUILD_ID], description="[debug] Tempo em call")
     async def voice(
         self,
         ctx: discord.ApplicationContext,
@@ -107,13 +103,9 @@ class DebugCog(discord.Cog):
 
     @discord.default_permissions(administrator=True)
     @commands.has_permissions(administrator=True)
-    @discord.slash_command(
-        guild_ids=[GUILD_ID], description="[debug] Top usuários"
-    )
+    @discord.slash_command(guild_ids=[GUILD_ID], description="[debug] Top usuários")
     @discord.option("by", choices=["balance", "reputation"], default="balance")
-    async def top(
-        self, ctx: discord.ApplicationContext, by: str, limit: int = 10
-    ):
+    async def top(self, ctx: discord.ApplicationContext, by: str, limit: int = 10):
         fn = User.top_by_balance if by == "balance" else User.top_by_reputation
         users = fn(self.db, limit)
         text = "\n".join(

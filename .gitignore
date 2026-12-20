@@ -219,3 +219,7 @@ __marimo__/
 
 # ENTT
 entt.db
+
+/simp/
+*.db*
+.simp-migration-*/

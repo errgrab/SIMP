@@ -1,17 +1,18 @@
-import time
-from discord.ext import tasks
-from economy import settle
-from config import RENT, REPORT_CHANNEL, EXCLUDED
-import json
+import asyncio
 import logging
+import time
+from pathlib import Path
 
 import discord
+from discord.ext import tasks
 
-from db import Database
-from models import User, VoiceSession, Message, Mention
-from config import GUILD_ID
-from debug_cog import DebugCog
 from admin import Admin
+from config import EXCLUDED, GUILD_ID, RENT, REPORT_CHANNEL
+from control import serve
+from debug_cog import DebugCog
+from economy import rent_value, settle
+from fs import Store, read, write
+from models import Mention, User, VoiceSession
 
 log = logging.getLogger(__name__)
 
@@ -21,11 +22,18 @@ intents.voice_states = True
 intents.members = True
 
 bot = discord.Bot(intents=intents)
-db = Database("simp.db")
-conn = db.connection
+if Path("simp.db").exists() and not Path("simp/economy/current").is_symlink():
+    raise RuntimeError("Run python migrate.py simp.db simp before startup")
+db = Store("simp")
+if int(read(db.root / "etc/guild", GUILD_ID)) != GUILD_ID:
+    raise RuntimeError("Guild differs from simp/etc/guild")
+write(db.root / "etc/guild", GUILD_ID)
+if not (db.root / "etc/rent").exists():
+    write(db.root / "etc/rent", RENT)
 bot.add_cog(DebugCog(bot, db))
-bot.add_cog(Admin(conn))
+bot.add_cog(Admin(db))
 
+control_task = None
 _open_voice_sessions: dict[int, VoiceSession] = {}
 
 
@@ -126,7 +134,8 @@ async def sync_guild_members() -> None:
         async for m in guild.fetch_members(limit=None)
         if not m.bot
     ]
-    db.sync_users(members=json.dumps(members))
+    for member in members:
+        db.upsert_user(**member)
     log.info(
         "Synced %s members in %s",
         len(members),
@@ -136,15 +145,15 @@ async def sync_guild_members() -> None:
 
 @bot.event
 async def on_ready() -> None:
+    global control_task
+    if control_task is None or control_task.done():
+        control_task = asyncio.create_task(serve(db, sync_guild_members))
     log.info(
         "Bot logged in as: %s",
         bot.user,
     )
     for old in VoiceSession.open_sessions(db):
-        row = conn.execute(
-            "SELECT seen FROM heartbeat WHERE uid=?", (old.user_id,)
-        ).fetchone()
-        old.end(db, max(old.joined_at, row[0] if row else old.joined_at))
+        old.end(db, max(old.joined_at, db.heartbeats.get(old.user_id, old.joined_at)))
     _open_voice_sessions.clear()
     await sync_guild_members()
     if not clock.is_running():
@@ -167,14 +176,19 @@ async def on_message(message: discord.Message) -> None:
     words = content.split()
     repeats = word_repeat_count(content)
 
-    Message.log(
-        db,
-        user_id=message.author.id,
-        channel_id=message.channel.id,
-        message_id=message.id,
-        chars=len(content),
-        words=len(words),
-        repeated_words=repeats,
+    ref = message.reference
+    media = ",".join(
+        (a.content_type or "file").split("/")[0] for a in message.attachments
+    )
+    db.log_message(
+        message.author.id,
+        message.channel.id,
+        message.id,
+        len(content),
+        len(words),
+        repeats,
+        media=media,
+        reply=ref.message_id if ref else None,
     )
 
     log.info(
@@ -186,9 +200,7 @@ async def on_message(message: discord.Message) -> None:
     )
 
     targets = {
-        m.id: m
-        for m in message.mentions
-        if not m.bot and m.id != message.author.id
+        m.id: m for m in message.mentions if not m.bot and m.id != message.author.id
     }
 
     ref = message.reference
@@ -197,20 +209,6 @@ async def on_message(message: discord.Message) -> None:
         if not author.bot and author.id != message.author.id:
             targets[author.id] = author
 
-    media = ",".join(
-        (a.content_type or "file").split("/")[0] for a in message.attachments
-    )
-    with conn:
-        conn.execute(
-            """INSERT OR IGNORE INTO details(mid,media,reply)
-          VALUES(?,?,?)""",
-            (message.id, media, ref.message_id if ref else None),
-        )
-        if "image" in media:
-            conn.execute(
-                "UPDATE log_message SET image=1 WHERE message_id=?",
-                (message.id,),
-            )
     for member in targets.values():
         User.upsert(db, id=member.id, nickname=member.display_name)
         Mention.log(
@@ -278,35 +276,30 @@ async def tick() -> None:
     if not guild or not bot.is_ready():
         return
     now = int(time.time())
-    with conn:
-        for vc in guild.voice_channels:
-            people = [m for m in vc.members if not m.bot]
-            for m in people:
-                conn.execute("REPLACE INTO heartbeat VALUES(?,?)", (m.id, now))
-                if vc.id in EXCLUDED:
-                    continue
-                state = (
-                    "afk"
-                    if vc == guild.afk_channel
-                    else ("social" if len(people) > 1 else "solo")
-                )
-                conn.execute(
-                    "INSERT OR IGNORE INTO minutes VALUES(?,?,?,?)",
-                    (now - now % 60, m.id, vc.id, state),
-                )
-    settle(conn, now - now % 60, RENT)
+    for vc in guild.voice_channels:
+        people = [m for m in vc.members if not m.bot]
+        for m in people:
+            db.heartbeat(m.id, now)
+            if vc.id in EXCLUDED:
+                continue
+            state = (
+                "afk"
+                if vc == guild.afk_channel
+                else ("social" if len(people) > 1 else "solo")
+            )
+            db.sample(now - now % 60, m.id, vc.id, state)
+    settle(db, now - now % 60, rent_value(db))
+    write(
+        db.root / "run/status",
+        f"members\t{len(db.names)}\nvoice\t{len(_open_voice_sessions)}\nmessages\t{len(db.messages)}",
+    )
     channel = guild.get_channel(REPORT_CHANNEL)
     if isinstance(channel, discord.TextChannel):
-        pending = conn.execute("""SELECT start,report FROM cycles
-            WHERE sent=0 AND report IS NOT NULL ORDER BY start""").fetchall()
-        for start, report in pending:
-            await channel.send(
-                report, allowed_mentions=discord.AllowedMentions.none()
-            )
-            with conn:
-                conn.execute(
-                    "UPDATE cycles SET sent=1 WHERE start=?", (start,)
-                )
+        for start, report in reversed(db.reports()):
+            if start in db.sent:
+                continue
+            await channel.send(report, allowed_mentions=discord.AllowedMentions.none())
+            db.mark_sent(start)
 
 
 @bot.event
@@ -314,32 +307,13 @@ async def on_raw_message_delete(
     payload: discord.RawMessageDeleteEvent,
 ) -> None:
     if payload.guild_id == GUILD_ID:
-        with conn:
-            conn.execute(
-                "UPDATE details SET deleted=1 WHERE mid=?",
-                (payload.message_id,),
-            )
+        db.delete(payload.message_id)
 
 
 @bot.event
 async def on_raw_reaction_add(payload: discord.RawReactionActionEvent) -> None:
-    if (
-        payload.guild_id == GUILD_ID
-        and payload.member
-        and not payload.member.bot
-    ):
-        with conn:
-            conn.execute(
-                """INSERT OR IGNORE INTO reactions
-                SELECT message_id,?,? FROM log_message
-                WHERE message_id=? AND user_id!=?""",
-                (
-                    payload.user_id,
-                    str(payload.emoji),
-                    payload.message_id,
-                    payload.user_id,
-                ),
-            )
+    if payload.guild_id == GUILD_ID and payload.member and not payload.member.bot:
+        db.react(payload.message_id, payload.user_id, str(payload.emoji))
 
 
 @bot.event
@@ -347,36 +321,23 @@ async def on_raw_reaction_remove(
     payload: discord.RawReactionActionEvent,
 ) -> None:
     if payload.guild_id == GUILD_ID:
-        with conn:
-            conn.execute(
-                """DELETE FROM reactions
-                WHERE mid=? AND uid=? AND emoji=?""",
-                (payload.message_id, payload.user_id, str(payload.emoji)),
-            )
+        db.react(payload.message_id, payload.user_id, str(payload.emoji), False)
 
 
 @bot.slash_command(guild_ids=[GUILD_ID])
 async def perfil(ctx: discord.ApplicationContext) -> None:
     uid = ctx.author.id
     User.upsert(db, id=uid, nickname=ctx.author.display_name)
-    balance, lvl, rep, status, team = conn.execute(
-        """
-        SELECT balance,lvl,reputation,status,name FROM users
-        LEFT JOIN teams ON uid=id WHERE id=?""",
-        (uid,),
-    ).fetchone()
+    balance, lvl, rep, status = db.account(uid)
+    team = db.team(uid)
     lines = [
         f"Nível {lvl} • {status} • Equipe {team or '-'}",
         f"Saldo {balance} • Reputação {rep}",
     ]
     if lvl:
         lines.append("Conquista: Primeiro ciclo")
-    for t, msg, vc, extra, fee in conn.execute(
-        """
-        SELECT start,messages,voice,bonus,rent FROM ledger
-        WHERE uid=? ORDER BY start DESC LIMIT 5""",
-        (uid,),
-    ):
+    history = [r for r in reversed(db.state.ledger) if r[1] == uid]
+    for t, _, msg, vc, extra, fee, _ in history[:5]:
         lines.append(
             f"<t:{t}:d> Mensagens +{msg} | Voz +{vc} | "
             f"Eventos +{extra} | Aluguel -{fee}"
@@ -391,23 +352,14 @@ async def equipe(ctx: discord.ApplicationContext, nome: str) -> None:
     if not name.isalnum() or len(name) > 20:
         await ctx.respond("Use até 20 letras ou números.", ephemeral=True)
         return
-    with conn:
-        conn.execute("DELETE FROM teams WHERE uid=?", (ctx.author.id,))
-        if name != "sair":
-            conn.execute(
-                "INSERT INTO teams VALUES(?,?)", (ctx.author.id, name)
-            )
+    db.set_team(ctx.author.id, None if name == "sair" else name)
     await ctx.respond("Equipe atualizada.", ephemeral=True)
 
 
 @bot.slash_command(guild_ids=[GUILD_ID])
 async def evento(ctx: discord.ApplicationContext, nome: str) -> None:
     """Abra um evento por 24 horas."""
-    with conn:
-        eid = conn.execute(
-            "INSERT INTO events VALUES(NULL,?,?,?)",
-            (nome[:60], ctx.author.id, int(time.time()) + 86400),
-        ).lastrowid
+    eid = db.event(nome[:60], ctx.author.id, int(time.time()) + 86400)
     await ctx.respond(
         f"Evento #{eid} • {nome[:60]}",
         allowed_mentions=discord.AllowedMentions.none(),
@@ -429,12 +381,7 @@ async def presenca(
         await ctx.respond("Presença não permitida.", ephemeral=True)
         return
     User.upsert(db, id=participante.id, nickname=participante.display_name)
-    with conn:
-        added = conn.execute(
-            """INSERT OR IGNORE INTO attendance
-            SELECT id,?,? FROM events WHERE id=? AND host=? AND expires>?""",
-            (participante.id, now, evento, ctx.author.id, now),
-        ).rowcount
+    added = db.attend(evento, participante.id, now, ctx.author.id)
     await ctx.respond(
         "Registrado." if added else "Inválido ou duplicado.", ephemeral=True
     )
@@ -442,11 +389,8 @@ async def presenca(
 
 @bot.slash_command(guild_ids=[GUILD_ID])
 async def ranking(ctx: discord.ApplicationContext) -> None:
-    row = conn.execute("""SELECT report FROM cycles WHERE report IS NOT NULL
-        ORDER BY start DESC LIMIT 1""").fetchone()
-    await ctx.respond(
-        row[0] if row else "Primeiro ciclo em andamento.", ephemeral=True
-    )
+    row = next(iter(db.reports()), None)
+    await ctx.respond(row[1] if row else "Primeiro ciclo em andamento.", ephemeral=True)
 
 
 @bot.event

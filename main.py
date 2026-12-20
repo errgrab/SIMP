@@ -1,6 +1,6 @@
 import logging
 
-from bot import bot, db, close_all_voice_sessions
+from bot import bot, close_all_voice_sessions, db
 from config import DISCORD_TOKEN
 
 logging.basicConfig(
@@ -12,9 +12,16 @@ log = logging.getLogger("main")
 
 
 if __name__ == "__main__":
-    db.init_schema()
+    import os
+
+    from fs import write
+
+    write(db.root / "run/pid", os.getpid())
     try:
         bot.run(DISCORD_TOKEN)
     finally:
-        close_all_voice_sessions()
-        db.close()
+        try:
+            close_all_voice_sessions()
+        finally:
+            (db.root / "run/pid").unlink(missing_ok=True)
+            db.close()

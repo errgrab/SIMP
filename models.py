@@ -1,9 +1,10 @@
 from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from db import Database
+    from fs import Store
 
 
 @dataclass(slots=True)
@@ -25,47 +26,45 @@ class User:
         )
 
     @classmethod
-    def get(cls, db: "Database", id: int) -> "User | None":
+    def get(cls, db: "Store", id: int) -> "User | None":
         row = db.get_user(id=id)
         return cls._from_row(row) if row else None
 
     @classmethod
-    def upsert(cls, db: "Database", id: int, nickname: str | None) -> None:
+    def upsert(cls, db: "Store", id: int, nickname: str | None) -> None:
         db.upsert_user(id=id, nickname=nickname)
 
     @classmethod
-    def top_by_balance(cls, db: "Database", limit: int = 10) -> list["User"]:
+    def top_by_balance(cls, db: "Store", limit: int = 10) -> list["User"]:
         rows = db.top_balance(limit=limit)
         return [cls._from_row(r) for r in rows]
 
     @classmethod
-    def top_by_reputation(
-        cls, db: "Database", limit: int = 10
-    ) -> list["User"]:
+    def top_by_reputation(cls, db: "Store", limit: int = 10) -> list["User"]:
         rows = db.top_reputation(limit=limit)
         return [cls._from_row(r) for r in rows]
 
-    def set_nickname(self, db: "Database", nickname: str | None) -> None:
+    def set_nickname(self, db: "Store", nickname: str | None) -> None:
         db.update_nickname(id=self.id, nickname=nickname)
         self.nickname = nickname
 
-    def set_balance(self, db: "Database", balance: int) -> None:
+    def set_balance(self, db: "Store", balance: int) -> None:
         db.set_balance(id=self.id, balance=balance)
         self.balance = balance
 
-    def set_reputation(self, db: "Database", reputation: int) -> None:
+    def set_reputation(self, db: "Store", reputation: int) -> None:
         db.set_reputation(id=self.id, reputation=reputation)
         self.reputation = reputation
 
-    def add_balance(self, db: "Database", delta: int) -> None:
+    def add_balance(self, db: "Store", delta: int) -> None:
         db.add_balance(id=self.id, delta=delta)
         self.balance += delta
 
-    def add_reputation(self, db: "Database", delta: int) -> None:
+    def add_reputation(self, db: "Store", delta: int) -> None:
         db.add_reputation(id=self.id, delta=delta)
         self.reputation += delta
 
-    def set_status(self, db: "Database", status: str) -> None:
+    def set_status(self, db: "Store", status: str) -> None:
         db.set_status(id=self.id, status=status)
         self.status = status
 
@@ -86,7 +85,7 @@ class ChannelActivity:
 class Message:
     @staticmethod
     def log(
-        db: "Database",
+        db: "Store",
         user_id: int,
         channel_id: int,
         message_id: int,
@@ -104,22 +103,17 @@ class Message:
         )
 
     @staticmethod
-    def count_since(db: "Database", user_id: int, since: int) -> int:
+    def count_since(db: "Store", user_id: int, since: int) -> int:
         return db.message_count_since(user_id=user_id, since=since)[0]
 
     @staticmethod
-    def word_stats(db: "Database", user_id: int) -> WordStats:
+    def word_stats(db: "Store", user_id: int) -> WordStats:
         row = db.word_stats_for_user(user_id=user_id)
         return WordStats(row[0] or 0, row[1] or 0, row[2] or 0)
 
     @staticmethod
-    def activity_by_channel(
-        db: "Database", user_id: int
-    ) -> list[ChannelActivity]:
-        return [
-            ChannelActivity(*r)
-            for r in db.activity_by_channel(user_id=user_id)
-        ]
+    def activity_by_channel(db: "Store", user_id: int) -> list[ChannelActivity]:
+        return [ChannelActivity(*r) for r in db.activity_by_channel(user_id=user_id)]
 
 
 @dataclass(slots=True)
@@ -131,7 +125,7 @@ class MentionCount:
 class Mention:
     @staticmethod
     def log(
-        db: "Database",
+        db: "Store",
         user_id: int,
         channel_id: int,
         message_id: int,
@@ -145,12 +139,12 @@ class Mention:
         )
 
     @staticmethod
-    def most_mentioned_by(db: "Database", user_id: int) -> MentionCount | None:
+    def most_mentioned_by(db: "Store", user_id: int) -> MentionCount | None:
         row = db.most_mentioned_by(user_id=user_id)
         return MentionCount(*row) if row else None
 
     @staticmethod
-    def received_count(db: "Database", user_id: int) -> int:
+    def received_count(db: "Store", user_id: int) -> int:
         return db.mentions_received(user_id=user_id)[0]
 
 
@@ -176,18 +170,16 @@ class VoiceSession:
 
     @classmethod
     def _from_open_row(cls, row: tuple) -> "VoiceSession":
-        return cls(
-            id=row[0], user_id=row[1], channel_id=row[2], joined_at=row[3]
-        )
+        return cls(id=row[0], user_id=row[1], channel_id=row[2], joined_at=row[3])
 
     @classmethod
-    def open_sessions(cls, db: "Database") -> list["VoiceSession"]:
+    def open_sessions(cls, db: "Store") -> list["VoiceSession"]:
         rows = db.open_voice_sessions()
         return [cls._from_open_row(r) for r in rows]
 
     @classmethod
     def start(
-        cls, db: "Database", user_id: int, channel_id: int, joined_at: int
+        cls, db: "Store", user_id: int, channel_id: int, joined_at: int
     ) -> "VoiceSession":
         row_id = db.start_voice_session(
             user_id=user_id, channel_id=channel_id, joined_at=joined_at
@@ -199,11 +191,11 @@ class VoiceSession:
             joined_at=joined_at,
         )
 
-    def end(self, db: "Database", left_at: int) -> None:
+    def end(self, db: "Store", left_at: int) -> None:
         db.end_voice_session(id=self.id, left_at=left_at)
         self.left_at = left_at
         self.duration = left_at - self.joined_at
 
     @staticmethod
-    def total_time(db: "Database", user_id: int) -> int:
+    def total_time(db: "Store", user_id: int) -> int:
         return db.total_voice_time(user_id=user_id)[0]
