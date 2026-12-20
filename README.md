@@ -2,70 +2,81 @@
 
 This is a Discord bot that turns server activity into a lightweight social economy: points, rent, leaderboards, and cycles built on top of raw activity logs (messages, mentions, voice time, etc).
 
-## How it works
+## Run a single server
 
-SIMP observes everything that happens on the server and stores it in a local SQLite database. On a recurring **cycle**, the bot:
+Use Python 3.12 and SQLite 3.38+. Install py-cord 2.8.1. Enable Server Members
+and Message Content intents in Discord and invite with application commands.
+Run python main.py from this directory. Back up simp.db with SQLite's backup
+command before upgrading. Startup adds tables and indexes, closes duplicate
+open sessions at zero duration and sets user_version to 2.
 
-- Analyzes the accumulated logs and assigns points/values to players
-- Deducts a "rent" amount from each player
-- Publishes leaderboards and stats to the server
-- Updates server-wide stats (rent collected, messages sent, call hours, total points, etc.)
-- Starts the next cycle
+Set DISCORD_TOKEN and GUILD_ID in .env. Optional settings include RENT
+(default 10), REPORT_CHANNEL (text channel ID, disabled by default) and
+EXCLUDED_CHANNELS (comma-separated exact message and voice channel IDs).
+Exclude threads separately. Grant send permission for reports. Enabling
+reports publishes pending cycles too. A crash after sending can repeat a
+report, but settlement is transactional.
 
-Planned on top of this foundation:
+## Cycle scoring
 
-- **Groups**: players can join groups that affect leaderboards and compete against each other
-- **Events**: players can organize and participate in events for points and reputation
-- **Game integrations**: Minecraft, VRChat, etc., tracked in-game for bonus points
-- **Rich content bonuses**: posts with images, audio, video, or substantial text earn bonus points for artistic/educational value
-- **Achievements**: per-player unlockable achievements
-- **Cycle titles**: stat-based awards each cycle (e.g. "tagarela" for most messages, "exposed" for longest text, "dormiu?" for most time in call)
+The first ready tick starts a seven-day cycle. Earlier history stays in
+the activity logs. Use /perfil for your last five earning cycles and
+/ranking for the latest report. Each earning cycle adds one level. The first
+unlocks a badge and waives rent. Subsequent earning cycles subtract RENT.
+Negative balances enter debt and recover automatically at zero. Inactive
+and frozen accounts skip settlement. There is no charge for idle cycles.
 
-## Status
+- Three distinct whitespace-separated words or any attachment earn one point.
+  Attachments or 40 distinct words earn one extra. Cooldown is 60 seconds.
+  The cap is 30 points per UTC day within a cycle.
+- Every ten shared non-AFK voice samples earn one point, capped at 12 per
+  UTC day within a cycle. Samples run once a minute. Solo and AFK samples
+  are separate. Reconnection closes old sessions at the last heartbeat
+  and starts fresh. Outages can undercount time.
+- /equipe joins or creates a named group. Use sair to leave. Membership at
+  settlement determines the group score for the whole cycle.
+- /evento creates a 24-hour event. Its host needs Manage Events to award
+  /presenca to other members. Up to three distinct events per cycle earn
+  five points and one reputation each.
+- The five original debug commands require administrator access.
 
-**Early stage.** Currently implemented: activity logging only (messages, mentions, voice sessions) and user syncing. The economy layer (points, rent, cycles, groups, achievements, events) is not built yet and logging is being finished first, as the foundation everything else depends on.
+Activity metadata includes member and channel IDs, word counts, attachment
+types, replies, mentions, reactions and voice samples. Message bodies are
+not saved. Individual deletion events before settlement disqualify posts.
+Edits and bulk deletions are not reconciled. Records persist until manually
+removed. Inform members before enabling collection.
 
-## Architecture
+## Check locally
 
-```
-main.py          entrypoint: loop setup, schema init, graceful shutdown
-bot.py           discord: Bot instance, event handlers (on_message, on_voice_state_update, etc.)
-db.py            Database: connection + generic access to named SQL queries
-models.py        Model: active-record style models (User, Message, Mention, VoiceSession)
-queries.py       Querie Loader: loader/runner for named .sql queries (a small in-house aiosql alternative)
-config.py        .env loader (DISCORD_TOKEN, GUILD_ID)
-debug_cog.py     DEBUG: ephemeral slash commands for inspecting stored data during development
-sql/
-  schema.sql      SQL table definitions
-  queries/
-    users.sql     SQL named queries for the users table
-    log.sql       SQL named queries for message/mention/voice logs
-```
+Install mypy and flake8 alongside py-cord. Run python -m unittest,
+mypy --check-untyped-defs . and flake8 from the repository root.
 
-### Design notes
+## Managing cycles
 
-- **Single dependency**: pycord only. No ORM, no aiosql, `queries.py` parses `-- name: query_name(params)suffix` comments out of `.sql` files and exposes them as callables, with `^`/`!`/`$`/none suffixes meaning "fetch one" / "execute" / "insert, return id" / "fetch all".
-- **Models are active record**: e.g. `User.upsert(db, id=..., nickname=...)` returns a `User`, and instance methods like `user.add_balance(db, delta)` write to the db and update the in-memory object in the same call, so it never goes stale after a write.
-- **Voice sessions** are tracked both in memory (`_open_voice_sessions`, for the running process) and in `log_voice` (nullable `left_at`/`duration` for open sessions). On startup, the bot reconciles the two: sessions still open in Discord are resumed, orphaned ones from a crash are closed out with an approximated end time.
+These commands require Administrator permission. Replies are private.
 
-## Setup
+- /ciclo shows the active ID and dates. Set minutos (1 to 525600) to
+  change subsequent cycles. SQLite retains the setting across restarts.
+  The default is 10080 minutes. For a test server try 15 and close the
+  initial cycle after at least one minute. Short cycles charge rent more
+  often and reset scoring caps, so consider RENT=0 for testing.
+- /simular runs settlement through the last complete minute and rolls it
+  back. Try aluguel 0 and 10 to compare points, rent and resulting debtor
+  counts for earning players. It does not forecast future activity.
+- /fechar confirmar_id ends the specified active cycle at the current minute
+  boundary, applies normal rent and rewards, then starts the next cycle.
+  This is a real settlement. The reporting task posts it on its next tick.
+- /ajustar membro valor motivo adds a signed amount to an existing balance.
+  /historico membro shows the last ten manual adjustments and their IDs.
+  /estornar ajuste motivo compensates one manual adjustment once. It does
+  not undo a cycle. Manual entries are separate from earned points.
 
-1. Create a `.env` file (not committed):
-   ```
-   DISCORD_TOKEN=your_bot_token
-   GUILD_ID=your_guild_id
-   ```
-2. Install pycord:
-   ```
-   pip install py-cord
-   ```
-3. Run:
-   ```
-   python main.py
-   ```
+## Titles
 
-The database (`simp.db`) and its schema are created automatically on first run.
-
-## Debug commands
-
-While in development, `debug_cog.py` registers a set of ephemeral (private) slash commands scoped to `GUILD_ID` for inspecting stored data directly in Discord: `/stats`, `/messages`, `/channels`, `/voice`, `/top`. These are meant to be removed once the platform has real user-facing commands.
+Everyone can use /titulos for the latest completed cycle. Set anterior to
+1 for the previous cycle, 2 for the one before, and so on. Existing reports
+are preserved without retroactive titles. New reports award Tagarela for
+scoring message count, Exposed for longest scoring message in characters,
+Dormiu? for social voice minutes, Participante for event points and MVP
+for gross earnings. Only earners qualify. Zero scores are skipped and
+the lowest Discord ID breaks ties. Titles are historical awards, not roles.

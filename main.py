@@ -13,5 +13,8 @@ log = logging.getLogger("main")
 
 if __name__ == "__main__":
     db.init_schema()
-    bot.run(DISCORD_TOKEN)
-    close_all_voice_sessions()
+    try:
+        bot.run(DISCORD_TOKEN)
+    finally:
+        close_all_voice_sessions()
+        db.close()

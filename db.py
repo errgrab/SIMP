@@ -18,6 +18,10 @@ class Database:
         self._conn.execute("PRAGMA synchronous = NORMAL")
         self._q = Queries(SQL_DIR)
 
+    @property
+    def connection(self) -> sqlite3.Connection:
+        return self._conn
+
     def close(self) -> None:
         self._conn.close()
 
