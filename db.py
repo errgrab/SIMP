@@ -26,8 +26,19 @@ class Database:
         self._conn.close()
 
     def init_schema(self) -> None:
-        self._conn.executescript(Path(SCHEMA).read_text())
-        self._conn.commit()
+        version = self._conn.execute("PRAGMA user_version").fetchone()[0]
+        if version > 3:
+            raise RuntimeError("Banco mais recente que o bot.")
+        if version < 2:
+            self._conn.executescript(Path(SCHEMA).read_text())
+            version = 2
+        for step in range(version + 1, 4):
+            sql = Path(f"sql/migrations/{step:03}.sql").read_text()
+            with self._conn:
+                self._conn.executescript(
+                    f"BEGIN IMMEDIATE;\n{sql}\n"
+                    f"PRAGMA user_version={step};COMMIT;"
+                )
         log.info("Database initialized")
 
     def __getattr__(self, name: str):

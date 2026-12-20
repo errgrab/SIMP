@@ -1,3 +1,4 @@
+from settings import option
 from collections import Counter
 from sqlite3 import Connection
 
@@ -31,6 +32,12 @@ def settle(
             if now < end:
                 return
             report = score(db, start, end, rent)
+            if option(db, "punicao"):
+                db.execute(
+                    """INSERT INTO penalties SELECT ?,id FROM users
+                    WHERE balance<=0 AND status IN ('active','debt')""",
+                    (start,),
+                )
             db.execute(
                 "UPDATE cycles SET report=? WHERE start=?", (report, start)
             )

@@ -1,6 +1,7 @@
 import time
-from discord.ext import tasks
-from economy import settle
+from discord.ext import tasks, commands
+from settings import option, reminder
+from economy import current, settle
 from config import RENT, REPORT_CHANNEL, EXCLUDED
 import json
 import logging
@@ -20,7 +21,11 @@ intents.message_content = True
 intents.voice_states = True
 intents.members = True
 
-bot = discord.Bot(intents=intents)
+bot = commands.Bot(
+    command_prefix="!",
+    intents=intents,
+    allowed_mentions=discord.AllowedMentions.none(),
+)
 db = Database("simp.db")
 conn = db.connection
 bot.add_cog(DebugCog(bot, db))
@@ -154,14 +159,14 @@ async def on_ready() -> None:
 
 @bot.event
 async def on_message(message: discord.Message) -> None:
-    if (
-        message.author.bot
-        or not message.guild
-        or message.guild.id != GUILD_ID
-        or message.channel.id in EXCLUDED
-    ):
+    if message.author.bot or not message.guild or message.guild.id != GUILD_ID:
         return
 
+    if message.content.startswith("!"):
+        await bot.process_commands(message)
+        return
+    if message.channel.id in EXCLUDED:
+        return
     User.upsert(db, id=message.author.id, nickname=message.author.display_name)
     content = message.content
     words = content.split()
@@ -294,15 +299,40 @@ async def tick() -> None:
                     "INSERT OR IGNORE INTO minutes VALUES(?,?,?,?)",
                     (now - now % 60, m.id, vc.id, state),
                 )
-    settle(conn, now - now % 60, RENT)
-    channel = guild.get_channel(REPORT_CHANNEL)
+    settle(conn, now - now % 60, option(conn, "aluguel", RENT))
+    channel = guild.get_channel(option(conn, "canal", REPORT_CHANNEL))
     if isinstance(channel, discord.TextChannel):
-        pending = conn.execute("""SELECT start,report FROM cycles
+        ping = bool(option(conn, "ping"))
+        prefix = "@everyone " if ping else ""
+        mentions = discord.AllowedMentions(
+            everyone=ping, users=False, roles=False
+        )
+        notice = reminder(conn, now)
+        if notice:
+            await channel.send(prefix + notice[1], allowed_mentions=mentions)
+            with conn:
+                conn.execute(
+                    "INSERT OR IGNORE INTO reminders VALUES(?)", (notice[0],)
+                )
+        pending = conn.execute("""SELECT start,report,finish FROM cycles
             WHERE sent=0 AND report IS NOT NULL ORDER BY start""").fetchall()
-        for start, report in pending:
-            await channel.send(
-                report, allowed_mentions=discord.AllowedMentions.none()
-            )
+        for start, report, finish in pending:
+            names = [
+                f"<@{uid}>"
+                for uid, in conn.execute(
+                    "SELECT uid FROM penalties WHERE start=? ORDER BY uid",
+                    (start,),
+                )
+                if option(conn, "punicao") and guild.get_member(uid)
+            ]
+            tag = prefix if now - finish < 120 else ""
+            await channel.send(tag + report, allowed_mentions=mentions)
+            for i in range(0, len(names), 70):
+                await channel.send(
+                    "Saldo zerado ou negativo • "
+                    + " ".join(names[i:i + 70]),
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
             with conn:
                 conn.execute(
                     "UPDATE cycles SET sent=1 WHERE start=?", (start,)
@@ -355,8 +385,8 @@ async def on_raw_reaction_remove(
             )
 
 
-@bot.slash_command(guild_ids=[GUILD_ID])
-async def perfil(ctx: discord.ApplicationContext) -> None:
+@commands.command()
+async def perfil(ctx: commands.Context) -> None:
     uid = ctx.author.id
     User.upsert(db, id=uid, nickname=ctx.author.display_name)
     balance, lvl, rep, status, team = conn.execute(
@@ -381,15 +411,15 @@ async def perfil(ctx: discord.ApplicationContext) -> None:
             f"<t:{t}:d> Mensagens +{msg} | Voz +{vc} | "
             f"Eventos +{extra} | Aluguel -{fee}"
         )
-    await ctx.respond("\n".join(lines), ephemeral=True)
+    await ctx.author.send("\n".join(lines))
 
 
-@bot.slash_command(guild_ids=[GUILD_ID])
-async def equipe(ctx: discord.ApplicationContext, nome: str) -> None:
+@commands.command()
+async def equipe(ctx: commands.Context, *, nome: str) -> None:
     """Entre numa equipe pelo nome ou use sair."""
     name = nome.strip().casefold()
     if not name.isalnum() or len(name) > 20:
-        await ctx.respond("Use até 20 letras ou números.", ephemeral=True)
+        await ctx.author.send("Use até 20 letras ou números.")
         return
     with conn:
         conn.execute("DELETE FROM teams WHERE uid=?", (ctx.author.id,))
@@ -397,26 +427,26 @@ async def equipe(ctx: discord.ApplicationContext, nome: str) -> None:
             conn.execute(
                 "INSERT INTO teams VALUES(?,?)", (ctx.author.id, name)
             )
-    await ctx.respond("Equipe atualizada.", ephemeral=True)
+    await ctx.author.send("Equipe atualizada.")
 
 
-@bot.slash_command(guild_ids=[GUILD_ID])
-async def evento(ctx: discord.ApplicationContext, nome: str) -> None:
+@commands.command()
+async def evento(ctx: commands.Context, *, nome: str) -> None:
     """Abra um evento por 24 horas."""
     with conn:
         eid = conn.execute(
             "INSERT INTO events VALUES(NULL,?,?,?)",
             (nome[:60], ctx.author.id, int(time.time()) + 86400),
         ).lastrowid
-    await ctx.respond(
+    await ctx.send(
         f"Evento #{eid} • {nome[:60]}",
         allowed_mentions=discord.AllowedMentions.none(),
     )
 
 
-@bot.slash_command(guild_ids=[GUILD_ID])
+@commands.command()
 async def presenca(
-    ctx: discord.ApplicationContext, evento: int, participante: discord.Member
+    ctx: commands.Context, evento: int, participante: discord.Member
 ) -> None:
     """Confirme presença como organizador autorizado."""
     now = int(time.time())
@@ -426,7 +456,7 @@ async def presenca(
         or not isinstance(ctx.author, discord.Member)
         or not ctx.author.guild_permissions.manage_events
     ):
-        await ctx.respond("Presença não permitida.", ephemeral=True)
+        await ctx.author.send("Presença não permitida.")
         return
     User.upsert(db, id=participante.id, nickname=participante.display_name)
     with conn:
@@ -435,18 +465,14 @@ async def presenca(
             SELECT id,?,? FROM events WHERE id=? AND host=? AND expires>?""",
             (participante.id, now, evento, ctx.author.id, now),
         ).rowcount
-    await ctx.respond(
-        "Registrado." if added else "Inválido ou duplicado.", ephemeral=True
-    )
+    await ctx.author.send("Registrado." if added else "Inválido ou duplicado.")
 
 
-@bot.slash_command(guild_ids=[GUILD_ID])
-async def ranking(ctx: discord.ApplicationContext) -> None:
+@commands.command()
+async def ranking(ctx: commands.Context) -> None:
     row = conn.execute("""SELECT report FROM cycles WHERE report IS NOT NULL
         ORDER BY start DESC LIMIT 1""").fetchone()
-    await ctx.respond(
-        row[0] if row else "Primeiro ciclo em andamento.", ephemeral=True
-    )
+    await ctx.author.send(row[0] if row else "Primeiro ciclo em andamento.")
 
 
 @bot.event
@@ -461,3 +487,40 @@ async def on_member_remove(member: discord.Member) -> None:
         session = _open_voice_sessions.pop(member.id, None)
         if session:
             session.end(db, int(time.time()))
+
+
+@bot.event
+async def on_command_error(ctx: commands.Context, error: Exception) -> None:
+    cause = getattr(error, "original", error)
+    if isinstance(error, commands.CommandNotFound):
+        return
+    if isinstance(error, commands.CheckFailure):
+        await ctx.send("Acesso restrito.")
+    elif isinstance(cause, discord.Forbidden):
+        await ctx.send(
+            "Não consegui enviar a resposta privada. Confira suas DMs."
+        )
+    elif isinstance(cause, ValueError):
+        await ctx.send(str(cause))
+    elif isinstance(error, commands.UserInputError):
+        await ctx.send(f"Confira os argumentos com !help {ctx.invoked_with}.")
+    else:
+        log.error("Erro no comando", exc_info=cause)
+        await ctx.send(
+            "Falha no comando. Confira o histórico antes de repetir."
+        )
+
+
+player_command: commands.Command
+for player_command in (perfil, equipe, evento, presenca, ranking):
+    bot.add_command(player_command)
+
+
+@commands.command()
+async def quando(ctx: commands.Context) -> None:
+    """Veja a contagem regressiva do ciclo."""
+    _, end = current(conn)
+    await ctx.send(f"Fim do ciclo <t:{end}:R> (<t:{end}:F>).")
+
+
+bot.add_command(quando)

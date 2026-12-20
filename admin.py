@@ -4,7 +4,8 @@ from sqlite3 import Connection
 import discord
 from discord.ext import commands
 
-from config import GUILD_ID, RENT
+from config import RENT, REPORT_CHANNEL
+from settings import duration, option, save
 from economy import adjust, current, length, settle, simulate
 
 
@@ -12,10 +13,8 @@ class Admin(discord.Cog):
     def __init__(self, db: Connection) -> None:
         self.db = db
 
-    @discord.slash_command(guild_ids=[GUILD_ID])
-    async def titulos(
-        self, ctx: discord.ApplicationContext, anterior: int = 0
-    ) -> None:
+    @commands.command()
+    async def titulos(self, ctx: commands.Context, anterior: int = 0) -> None:
         """Títulos do último ciclo ou de ciclos anteriores."""
         rows = self.db.execute(
             """SELECT start,title,uid,value FROM titles
@@ -26,80 +25,77 @@ class Admin(discord.Cog):
         lines = [f"{name} • <@{uid}> ({v})" for _, name, uid, v in rows]
         if rows:
             lines.insert(0, f"Ciclo de <t:{rows[0][0]}:f>")
-        await ctx.respond("\n".join(lines) or "Sem títulos.", ephemeral=True)
+        await ctx.author.send("\n".join(lines) or "Sem títulos.")
 
-    @discord.slash_command(guild_ids=[GUILD_ID])
-    @discord.default_permissions(administrator=True)
-    @commands.has_permissions(administrator=True)
-    async def ciclo(
-        self, ctx: discord.ApplicationContext, minutos: int | None = None
-    ) -> None:
+    @commands.command()
+    @commands.has_guild_permissions(administrator=True)
+    async def ciclo(self, ctx: commands.Context, *, tempo: str = "") -> None:
         """Veja o ciclo ou configure a duração dos próximos ciclos."""
         start, end = current(self.db)
-        if minutos is not None:
+        if tempo:
+            minutos = duration(tempo)
             if not 1 <= minutos <= 525600:
                 raise ValueError("Use de 1 a 525600 minutos.")
             with self.db:
                 self.db.execute(
                     "REPLACE INTO settings VALUES(1,?)", (minutos,)
                 )
-        await ctx.respond(
+        await ctx.author.send(
             f"ID {start} • <t:{start}:f> até <t:{end}:f>\n"
-            f"Próximo: {length(self.db)//60} min • aluguel {RENT}",
-            ephemeral=True,
+            f"Próximo: {length(self.db)//60} min • "
+            f"aluguel {option(self.db, 'aluguel', RENT)}",
         )
 
-    @discord.slash_command(guild_ids=[GUILD_ID])
-    @discord.default_permissions(administrator=True)
-    @commands.has_permissions(administrator=True)
+    @commands.command()
+    @commands.has_guild_permissions(administrator=True)
     async def simular(
-        self, ctx: discord.ApplicationContext, aluguel: int = RENT
+        self, ctx: commands.Context, aluguel: int | None = None
     ) -> None:
         """Simule o fechamento com a atividade acumulada."""
-        await ctx.defer(ephemeral=True)
+        if aluguel is None:
+            aluguel = option(self.db, "aluguel", RENT)
         result = simulate(self.db, int(time.time()) // 60 * 60, aluguel)
-        await ctx.respond(result, ephemeral=True)
+        await ctx.author.send(result)
 
-    @discord.slash_command(guild_ids=[GUILD_ID])
-    @discord.default_permissions(administrator=True)
-    @commands.has_permissions(administrator=True)
-    async def fechar(
-        self, ctx: discord.ApplicationContext, confirmar_id: int
-    ) -> None:
-        """Encerre agora usando o ID de /ciclo. Aplica aluguel."""
-        await ctx.defer(ephemeral=True)
-        settle(self.db, int(time.time()) // 60 * 60, RENT, close=confirmar_id)
-        await ctx.respond("Ciclo encerrado.", ephemeral=True)
+    @commands.command()
+    @commands.has_guild_permissions(administrator=True)
+    async def fechar(self, ctx: commands.Context, confirmar_id: int) -> None:
+        """Encerre agora usando o ID de !ciclo. Aplica aluguel."""
+        settle(
+            self.db,
+            int(time.time()) // 60 * 60,
+            option(self.db, "aluguel", RENT),
+            close=confirmar_id,
+        )
+        await ctx.author.send("Ciclo encerrado.")
 
-    @discord.slash_command(guild_ids=[GUILD_ID])
-    @discord.default_permissions(administrator=True)
-    @commands.has_permissions(administrator=True)
+    @commands.command()
+    @commands.has_guild_permissions(administrator=True)
     async def ajustar(
         self,
-        ctx: discord.ApplicationContext,
+        ctx: commands.Context,
         membro: discord.Member,
         valor: int,
+        *,
         motivo: str,
     ) -> None:
         """Some ou desconte saldo com justificativa."""
         result = adjust(self.db, ctx.author.id, membro.id, valor, motivo)
-        await ctx.respond(result, ephemeral=True)
+        await ctx.author.send(result)
 
-    @discord.slash_command(guild_ids=[GUILD_ID])
-    @discord.default_permissions(administrator=True)
-    @commands.has_permissions(administrator=True)
+    @commands.command()
+    @commands.has_guild_permissions(administrator=True)
     async def estornar(
-        self, ctx: discord.ApplicationContext, ajuste: int, motivo: str
+        self, ctx: commands.Context, ajuste: int, *, motivo: str
     ) -> None:
         """Reverta um ajuste manual pelo ID."""
         result = adjust(self.db, ctx.author.id, 0, 0, motivo, ajuste)
-        await ctx.respond(result, ephemeral=True)
+        await ctx.author.send(result)
 
-    @discord.slash_command(guild_ids=[GUILD_ID])
-    @discord.default_permissions(administrator=True)
-    @commands.has_permissions(administrator=True)
+    @commands.command()
+    @commands.has_guild_permissions(administrator=True)
     async def historico(
-        self, ctx: discord.ApplicationContext, membro: discord.Member
+        self, ctx: commands.Context, membro: discord.Member
     ) -> None:
         """Veja os dez últimos ajustes manuais."""
         rows = self.db.execute(
@@ -111,15 +107,61 @@ class Admin(discord.Cog):
         for aid, actor, amount, reason, original in rows:
             ref = f" estorno #{original}" if original else ""
             lines.append(f"#{aid} <@{actor}> {amount:+}{ref} {reason[:90]}")
-        await ctx.respond("\n".join(lines) or "Sem ajustes.", ephemeral=True)
+        await ctx.author.send("\n".join(lines) or "Sem ajustes.")
 
-    async def cog_command_error(
-        self, ctx: discord.ApplicationContext, error: Exception
+    @commands.command(
+        aliases=["config", "aluguel", "canal", "aviso", "ping", "punicao"]
+    )
+    @commands.has_guild_permissions(administrator=True)
+    async def configurar(
+        self, ctx: commands.Context, *, valor: str = ""
     ) -> None:
-        cause = getattr(error, "original", error)
-        if isinstance(cause, ValueError):
-            await ctx.respond(str(cause), ephemeral=True)
-        elif isinstance(cause, commands.CheckFailure):
-            await ctx.respond("Acesso restrito.", ephemeral=True)
+        """Use !config, !aluguel 10, !canal #geral ou !aviso 1d."""
+        key = ctx.invoked_with
+        if key in ("config", "configurar"):
+            key, _, valor = valor.partition(" ")
+        valor = valor.strip()
+        if key == "aluguel" and valor.isdecimal() and int(valor) <= 10**9:
+            value = int(valor)
+        elif key == "canal":
+            value = 0
+            if valor != "off":
+                channel = await commands.TextChannelConverter().convert(
+                    ctx, valor
+                )
+                if (
+                    channel.guild != ctx.guild
+                    or not channel.permissions_for(
+                        channel.guild.me
+                    ).send_messages
+                ):
+                    raise ValueError(
+                        "Escolha um canal onde eu possa enviar mensagens."
+                    )
+                value = channel.id
+        elif key == "aviso":
+            value = 0 if valor == "off" else duration(valor)
+        elif key in ("ping", "punicao") and valor in ("on", "off"):
+            value = int(valor == "on")
+        elif not key:
+            defaults = {
+                "canal": REPORT_CHANNEL,
+                "aviso": 1440,
+                "ping": 0,
+                "punicao": 0,
+                "aluguel": RENT,
+            }
+            text = "\n".join(
+                f"{k} = {option(self.db, k, v)}" for k, v in defaults.items()
+            )
+            await ctx.send(
+                text + "\nAviso em minutos. 0 desliga avisos e opções."
+            )
+            return
         else:
-            raise error
+            raise ValueError(
+                "Use !aluguel 10, !canal #geral, !aviso 1d, "
+                "!ping on ou !punicao on. Desative com off."
+            )
+        save(self.db, key, value)
+        await ctx.send(f"{key} = {value}")

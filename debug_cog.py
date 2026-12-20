@@ -1,9 +1,15 @@
 from discord.ext import commands
 import discord
 
-from config import GUILD_ID
 from models import User, Message, Mention, VoiceSession
 from db import Database
+
+
+def staff(ctx: commands.Context) -> bool:
+    if not isinstance(ctx.author, discord.Member):
+        return False
+    perms = ctx.author.guild_permissions
+    return perms.administrator or perms.moderate_members
 
 
 def fmt_duration(seconds: int) -> str:
@@ -13,24 +19,21 @@ def fmt_duration(seconds: int) -> str:
 
 
 class DebugCog(discord.Cog):
-    def __init__(self, bot: discord.Bot, db: "Database"):
+    def __init__(self, bot: commands.Bot, db: "Database"):
         self.bot = bot
         self.db = db
 
-    @discord.default_permissions(administrator=True)
-    @commands.has_permissions(administrator=True)
-    @discord.slash_command(
-        guild_ids=[GUILD_ID], description="[debug] Stats gerais de um usuário"
-    )
+    @commands.check(staff)
+    @commands.command()
     async def stats(
         self,
-        ctx: discord.ApplicationContext,
+        ctx: commands.Context,
         user: discord.Member | None = None,
     ):
         target = user or ctx.author
         u = User.get(self.db, target.id)
         if not u:
-            return await ctx.respond("Usuário não está no db.", ephemeral=True)
+            return await ctx.author.send("Usuário não está no db.")
 
         ws = Message.word_stats(self.db, target.id)
         voice = VoiceSession.total_time(self.db, target.id)
@@ -48,76 +51,62 @@ class DebugCog(discord.Cog):
             "mais mencionado por ele: "
             + (f"<@{top.target_id}> ({top.times}x)" if top else "ninguém"),
         ]
-        await ctx.respond("\n".join(lines), ephemeral=True)
+        await ctx.author.send("\n".join(lines))
 
-    @discord.default_permissions(administrator=True)
-    @commands.has_permissions(administrator=True)
-    @discord.slash_command(
-        guild_ids=[GUILD_ID],
-        description="[debug] Mensagens nas últimas N horas",
-    )
+    @commands.check(staff)
+    @commands.command()
     async def messages(
         self,
-        ctx: discord.ApplicationContext,
+        ctx: commands.Context,
         hours: int = 24,
         user: discord.Member | None = None,
     ):
         target = user or ctx.author
         since = int(discord.utils.utcnow().timestamp()) - hours * 3600
         count = Message.count_since(self.db, target.id, since)
-        await ctx.respond(
+        await ctx.author.send(
             f"{target.display_name}: **{count}** mensagens "
             f"nas últimas {hours}h",
-            ephemeral=True,
         )
 
-    @discord.default_permissions(administrator=True)
-    @commands.has_permissions(administrator=True)
-    @discord.slash_command(
-        guild_ids=[GUILD_ID], description="[debug] Mensagens por canal"
-    )
+    @commands.check(staff)
+    @commands.command()
     async def channels(
         self,
-        ctx: discord.ApplicationContext,
+        ctx: commands.Context,
         user: discord.Member | None = None,
     ):
         target = user or ctx.author
         rows = Message.activity_by_channel(self.db, target.id)
         if not rows:
-            return await ctx.respond("Sem mensagens.", ephemeral=True)
+            return await ctx.author.send("Sem mensagens.")
         text = "\n".join(f"<#{r.channel_id}>: {r.messages}" for r in rows[:15])
-        await ctx.respond(text, ephemeral=True)
+        await ctx.author.send(text)
 
-    @discord.default_permissions(administrator=True)
-    @commands.has_permissions(administrator=True)
-    @discord.slash_command(
-        guild_ids=[GUILD_ID], description="[debug] Tempo em call"
-    )
+    @commands.check(staff)
+    @commands.command()
     async def voice(
         self,
-        ctx: discord.ApplicationContext,
+        ctx: commands.Context,
         user: discord.Member | None = None,
     ):
         target = user or ctx.author
         total = VoiceSession.total_time(self.db, target.id)
-        await ctx.respond(
+        await ctx.author.send(
             f"{target.display_name}: **{fmt_duration(total)}** em call",
-            ephemeral=True,
         )
 
-    @discord.default_permissions(administrator=True)
-    @commands.has_permissions(administrator=True)
-    @discord.slash_command(
-        guild_ids=[GUILD_ID], description="[debug] Top usuários"
-    )
-    @discord.option("by", choices=["balance", "reputation"], default="balance")
+    @commands.check(staff)
+    @commands.command()
     async def top(
-        self, ctx: discord.ApplicationContext, by: str, limit: int = 10
+        self, ctx: commands.Context, by: str = "balance", limit: int = 10
     ):
+        if by not in ("balance", "reputation") or not 1 <= limit <= 25:
+            raise commands.BadArgument()
         fn = User.top_by_balance if by == "balance" else User.top_by_reputation
         users = fn(self.db, limit)
         text = "\n".join(
             f"{i}. {u.nickname or u.id}: {getattr(u, by)}"
             for i, u in enumerate(users, 1)
         )
-        await ctx.respond(text or "vazio", ephemeral=True)
+        await ctx.author.send(text or "vazio")
